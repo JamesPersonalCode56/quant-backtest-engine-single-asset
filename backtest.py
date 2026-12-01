@@ -431,7 +431,7 @@ class BacktestInformation:
         print("\n" + "=" * 30 + " Monthly Returns Analysis " + "=" * 30 + "\n")
         self.plot_monthly_returns_heatmap()
 
-    def metrics(self, window_MA: Optional[int] = None, plot: bool = True) -> None:
+    def metrics(self, plot: bool = True) -> None:
         """In báo cáo tổng hợp các chỉ số hiệu suất."""
         if not plot:
             return

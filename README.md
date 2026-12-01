@@ -18,7 +18,7 @@ Python backtesting helper focused on **vectorized** single-asset strategies (pan
 ## Install
 
 ```bash
-pip install -r requirements.txt
+poetry install
 ```
 
 Requires Python 3.12+.
@@ -52,7 +52,7 @@ trades = bt.df2    # trades only
 ## Main methods (backtest.BacktestInformation)
 
 - `analyze(figsize=(15, 8), show_buy_hold=True)`
-- `metrics(window_MA=None, plot=True)`
+- `metrics(plot=True)`
 - `plot_dashboard(figsize=(15, 8), show_buy_hold=True)`
 - `plot_monthly_returns_heatmap()`
 - Metric helpers: `Margin()`, `MDD()`, `Total_Return_Percent[_After_Fee]()`, `Hitrate[_long/_short]()`, `Profit_per_trade()`, `Ulcer_Index()`, `CDaR()`, `Kelly_Criterion()`, etc.
@@ -61,4 +61,4 @@ trades = bt.df2    # trades only
 
 - Positions and prices are expected as aligned Series; fee is split buy/sell internally.
 - Resampling inside plots/metrics uses daily frequency to align equity/drawdown.
-- If you need to bind to databases or SSH (requirements.txt includes DB/SSH libs), add your own data-loading code before constructing `BacktestInformation`.
+- Data loading (files, databases, SSH) is not included; add your own before constructing `BacktestInformation`.

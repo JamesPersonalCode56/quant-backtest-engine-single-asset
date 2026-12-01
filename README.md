@@ -3,6 +3,7 @@
 Python backtesting helper focused on **vectorized** single-asset strategies (pandas/numpy). It builds equity/fee series once, then exposes metrics and plots for quick strategy evaluation.
 
 ## What it does
+
 - Vectorized P&L with fees: pre-compute `gain`, `fee_cost`, cumulative `total_gain`/`total_gain_after_fee`.
 - Two DataFrames for inspection:
   - `bt.df`: full timeline (Datetime index) with positions, P&L, fees.
@@ -15,12 +16,15 @@ Python backtesting helper focused on **vectorized** single-asset strategies (pan
 - Utilities: `normalize_df` (clean date/time columns), `resample` OHLCV.
 
 ## Install
+
 ```bash
 pip install -r requirements.txt
 ```
+
 Requires Python 3.12+.
 
 ## Quick start
+
 ```python
 import pandas as pd
 from backtest import BacktestInformation, normalize_df
@@ -35,7 +39,7 @@ bt = BacktestInformation(
     Datetime=df["Datetime"],
     Position=position,
     Close=df["Close"],
-    fee=0.001,  # e.g., 0.1% per round trip (split internally)
+    round_trip_fee=0.001,  # e.g., 0.1% per round trip (split internally)
 )
 
 bt.analyze()  # prints metrics, shows dashboard + monthly heatmap
@@ -46,6 +50,7 @@ trades = bt.df2    # trades only
 ```
 
 ## Main methods (backtest.BacktestInformation)
+
 - `analyze(figsize=(15, 8), show_buy_hold=True)`
 - `metrics(window_MA=None, plot=True)`
 - `plot_dashboard(figsize=(15, 8), show_buy_hold=True)`
@@ -53,6 +58,7 @@ trades = bt.df2    # trades only
 - Metric helpers: `Margin()`, `MDD()`, `Total_Return_Percent[_After_Fee]()`, `Hitrate[_long/_short]()`, `Profit_per_trade()`, `Ulcer_Index()`, `CDaR()`, `Kelly_Criterion()`, etc.
 
 ## Notes
+
 - Positions and prices are expected as aligned Series; fee is split buy/sell internally.
 - Resampling inside plots/metrics uses daily frequency to align equity/drawdown.
 - If you need to bind to databases or SSH (requirements.txt includes DB/SSH libs), add your own data-loading code before constructing `BacktestInformation`.

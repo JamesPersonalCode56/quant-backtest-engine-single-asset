@@ -1,0 +1,21 @@
+{
+  "generated_at": "2026-12-11 08:16:03",
+  "data": {
+    "source": "synthetic regime-switching",
+    "start": "2019-01-01",
+    "end": "2024-12-31",
+    "bars": 1566
+  },
+  "strategy": {
+    "name": "SMA Trend 20/60",
+    "round_trip_fee": 0.001,
+    "initial_capital": 100.57471739064073,
+    "total_return_pct_after_fee": 154.04128830860304,
+    "cagr_pct": 11.319299137248917,
+    "mdd_pct": 15.066349202724089,
+    "sharpe_after_fee": 1.1403975705495453,
+    "calmar": 0.7512967464740774,
+    "trades": 12,
+    "hit_rate_pct": 66.66666666666666
+  }
+}

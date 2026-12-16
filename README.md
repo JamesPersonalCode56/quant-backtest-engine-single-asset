@@ -57,8 +57,21 @@ trades = bt.df2    # trades only
 - `plot_monthly_returns_heatmap()`
 - Metric helpers: `Margin()`, `MDD()`, `Total_Return_Percent[_After_Fee]()`, `Hitrate[_long/_short]()`, `Profit_per_trade()`, `Ulcer_Index()`, `CDaR()`, `Kelly_Criterion()`, etc.
 
+## Calculation conventions
+
+- Positions and prices are expected as aligned Series; `round_trip_fee` is split into two one-way legs (`fee = round_trip_fee / 2`), and each position change pays `fee × Close × |ΔPosition|`.
+- `Return()` (CAGR) and `Profit_per_year()` annualize using calendar days (`365.25` days/year). `periods_per_year` annualizes Sharpe ratios only.
+- `MDD()`, `Ulcer_Index()` and `CDaR()` use daily equity after fee and keep the initial capital as the starting high-water mark. `MDD()` is therefore aligned with the dashboard drawdown panel.
+- `CDaR(alpha)` averages the worst `ceil(n × (1 - alpha))` daily drawdowns.
+- `resample()` sorts by time and uses the `Datetime` column when present (for example after `normalize_df()`), otherwise `Date`; the output carries the resampled timestamps in `Date`.
+- Trade ledger reconciles exactly with the vectorized timeline: summed `gross_pnl`, `fee` and `net_pnl` equal `total_gain`, `fee_cost` and `total_gain_after_fee`.
+
+## Tests
+
+```bash
+python -m pytest -q tests
+```
+
 ## Notes
 
-- Positions and prices are expected as aligned Series; fee is split buy/sell internally.
-- Resampling inside plots/metrics uses daily frequency to align equity/drawdown.
 - Data loading (files, databases, SSH) is not included; add your own before constructing `BacktestInformation`.

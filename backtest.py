@@ -24,7 +24,9 @@ def normalize_df(df: pd.DataFrame) -> pd.DataFrame:
 def resample(df: pd.DataFrame, sample_duration: int, type_data: str) -> pd.DataFrame:
     """Resample OHLCV data by a given duration and frequency unit without mutating input."""
     out = df.copy()
-    out['Date'] = pd.to_datetime(out['Date'])
+    time_col = 'Datetime' if 'Datetime' in out.columns else 'Date'
+    out['_resample_ts'] = pd.to_datetime(out[time_col])
+    out = out.sort_values('_resample_ts').reset_index(drop=True)
     ohlc_dict = {
         'Open': 'first',
         'High': 'max',
@@ -32,12 +34,13 @@ def resample(df: pd.DataFrame, sample_duration: int, type_data: str) -> pd.DataF
         'Close': 'last',
         'Volume': 'sum',
     }
-    return (
-        out.resample(f'{sample_duration}{type_data}', on='Date', label='left')
+    result = (
+        out.resample(f'{sample_duration}{type_data}', on='_resample_ts', label='left')
         .apply(ohlc_dict)
         .dropna()
         .reset_index()
     )
+    return result.rename(columns={'_resample_ts': 'Date'})
 
 
 # =====================
@@ -136,11 +139,11 @@ class BacktestInformation:
         closes = self.df['Close'].values
 
         for ts, target_pos, price in zip(timestamps, positions, closes):
-            if np.isclose(target_pos, pos, atol=1e-12):
+            if np.isclose(target_pos, pos, rtol=0.0, atol=1e-12):
                 continue
 
             # Case 1: Mở vị thế mới từ trạng thái phẳng (0 -> != 0)
-            if np.isclose(pos, 0.0, atol=1e-12):
+            if np.isclose(pos, 0.0, rtol=0.0, atol=1e-12):
                 pos = target_pos
                 avg_entry = price
                 entry_time = ts
@@ -213,7 +216,7 @@ class BacktestInformation:
                     'is_open': False,
                 })
 
-                if np.isclose(target_pos, 0.0, atol=1e-12):
+                if np.isclose(target_pos, 0.0, rtol=0.0, atol=1e-12):
                     pos = 0.0
                     avg_entry = 0.0
                     entry_time = None
@@ -228,7 +231,7 @@ class BacktestInformation:
                     max_pos_size = abs(target_pos)
 
         # Đánh dấu mark-to-market nếu còn vị thế chưa đóng ở bar cuối cùng
-        if not np.isclose(pos, 0.0, atol=1e-12):
+        if not np.isclose(pos, 0.0, rtol=0.0, atol=1e-12):
             last_ts = timestamps[-1]
             last_price = closes[-1]
             open_qty = abs(pos)
@@ -307,9 +310,9 @@ class BacktestInformation:
 
         return_perc = (eq_daily / self.initial_capital - 1.0) * 100.0
         prefee_perc = (eq_prefee_daily / self.initial_capital - 1.0) * 100.0
-        return_perc_peak = return_perc.cummax()
+        return_perc_peak = return_perc.cummax().clip(lower=0.0)
 
-        eq_peak = eq_daily.cummax()
+        eq_peak = eq_daily.cummax().clip(lower=self.initial_capital)
         drawdown_perc = ((eq_daily - eq_peak) / eq_peak) * 100.0
 
         if show_buy_hold:
@@ -476,9 +479,11 @@ class BacktestInformation:
     # Risk & Drawdown Metrics (Equity-based)
     # =====================
     def MDD(self) -> Tuple[float, float]:
-        """Maximum Drawdown tuyệt đối và phần trăm trên đường Equity sau phí."""
-        eq = self.df['equity']
-        peak = eq.cummax()
+        """Maximum Drawdown tuyệt đối và phần trăm trên đường Equity sau phí (daily)."""
+        eq = self._daily_equity(after_fee=True)
+        if eq.empty:
+            return 0.0, 0.0
+        peak = eq.cummax().clip(lower=self.initial_capital)
         dd_abs = peak - eq
         dd_pct = np.where(peak > 0, (dd_abs / peak) * 100.0, 0.0)
         return float(dd_abs.max()), float(np.max(dd_pct))
@@ -488,7 +493,7 @@ class BacktestInformation:
         eq_daily = self._daily_equity(after_fee=True)
         if eq_daily.empty:
             return 0.0
-        peak = eq_daily.cummax()
+        peak = eq_daily.cummax().clip(lower=self.initial_capital)
         dd_pct = np.where(peak > 0, ((peak - eq_daily) / peak) * 100.0, 0.0)
         ui = np.sqrt(np.mean(dd_pct ** 2))
         return float(np.round(ui, 2))
@@ -498,15 +503,14 @@ class BacktestInformation:
         eq_daily = self._daily_equity(after_fee=True)
         if eq_daily.empty:
             return 0.0
-        peak = eq_daily.cummax()
+        peak = eq_daily.cummax().clip(lower=self.initial_capital)
         dd_pct = pd.Series(
             np.where(peak > 0, ((peak - eq_daily) / peak) * 100.0, 0.0),
             index=eq_daily.index
         )
         sorted_dd = dd_pct.sort_values(ascending=False)
-        cutoff = max(0, min(len(sorted_dd) - 1, int(np.floor(len(sorted_dd) * (1.0 - alpha)))))
-        dar = sorted_dd.iloc[cutoff]
-        cdd = sorted_dd[sorted_dd >= dar].mean()
+        tail_count = max(1, int(np.ceil(round(len(sorted_dd) * (1.0 - alpha), 12))))
+        cdd = sorted_dd.iloc[:tail_count].mean()
         return float(np.round(cdd, 2))
 
     def Return(self) -> float:
@@ -517,14 +521,15 @@ class BacktestInformation:
             return 0.0
         if final_eq <= 0:
             return -1.0
-        return float((final_eq / self.initial_capital) ** (self.periods_per_year / total_days) - 1.0)
+        years = total_days / 365.25
+        return float((final_eq / self.initial_capital) ** (1.0 / years) - 1.0)
 
     def CAGR_MDD_Ratio(self) -> float:
         """Tính Calmar Ratio = CAGR / MDD."""
         cagr = self.Return()
         mdd_pct = self.MDD()[1] / 100.0
         if mdd_pct <= 0:
-            return np.inf
+            return float('inf') if cagr > 0 else 0.0
         return float(cagr / mdd_pct)
 
     def Total_Return_Percent(self) -> float:
@@ -609,17 +614,18 @@ class BacktestInformation:
 
     def Kelly_Criterion(self, fractional: float = 1.0) -> float:
         """Tính tỷ lệ Kelly đồng nhất trên Trade Ledger sau phí."""
-        p = self.Hitrate()
-        if p <= 0.0 or p >= 1.0:
+        if self.trades.empty:
             return 0.0
-
+        p = self.Hitrate()
         avg_win_pct, avg_loss_pct = self.AvgWinLoss()
         W = abs(avg_win_pct) / 100.0
         L = abs(avg_loss_pct) / 100.0
 
+        if p <= 0.0 or W == 0.0:
+            return 0.0
         if L == 0.0:
-            return float(np.round(min(p * fractional, 1.0), 4))
-        if W == 0.0:
+            return float(np.round(min(fractional, 1.0), 4))
+        if p >= 1.0:
             return 0.0
 
         b = W / L
@@ -648,7 +654,7 @@ class BacktestInformation:
         total_days = (self.df.index[-1] - self.df.index[0]).total_seconds() / 86400.0
         if total_days <= 0:
             return self.Profit_after_fee()
-        return float(self.Profit_after_fee() * (self.periods_per_year / total_days))
+        return float(self.Profit_after_fee() * (365.25 / total_days))
 
     def Trading_per_day(self) -> float:
         n_days = len(self._daily_equity(after_fee=True))

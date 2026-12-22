@@ -39,6 +39,7 @@ bt = BacktestInformation(
     Datetime=df["Datetime"],
     Position=position,
     Close=df["Close"],
+    Open=df["Open"],
     round_trip_fee=0.001,  # e.g., 0.1% per round trip (split internally)
 )
 
@@ -59,7 +60,9 @@ trades = bt.df2    # trades only
 
 ## Calculation conventions
 
-- Positions and prices are expected as aligned Series; `round_trip_fee` is split into two one-way legs (`fee = round_trip_fee / 2`), and each position change pays `fee × Close × |ΔPosition|`.
+- Positions and prices are expected as aligned Series; `Open` is required.
+- Execution is causal **next-open**: a target `Position[t]` decided at bar `t` close executes at `Open[t+1]`. The old position earns the overnight gap `Close[t] -> Open[t+1]`; the new position earns `Open[t+1] -> Close[t+1]`. Bar `0` has no active position, and the final bar's target does not execute within the sample because it has no next open.
+- `round_trip_fee` is split into two one-way legs (`fee = round_trip_fee / 2`), and each execution pays `fee × Open × |ΔPosition|` at the execution open. `df['active_position']` is the executed position held over the bar; `df['input_pos']` is the executed position delta at that bar's open.
 - `Return()` (CAGR) and `Profit_per_year()` annualize using calendar days (`365.25` days/year). `periods_per_year` annualizes Sharpe ratios only.
 - `MDD()`, `Ulcer_Index()` and `CDaR()` use daily equity after fee and keep the initial capital as the starting high-water mark. `MDD()` is therefore aligned with the dashboard drawdown panel.
 - `CDaR(alpha)` averages the worst `ceil(n × (1 - alpha))` daily drawdowns.

@@ -51,10 +51,28 @@ class BacktestInformation:
     Hệ thống đánh giá hiệu suất backtest với Equity Curve đồng bộ theo vốn gốc
     và Trade Ledger tách biệt (hỗ trợ DCA, partial close, và đảo chiều trực tiếp).
 
+    Execution contract (next-open, causal):
+        Position[t] is the target signal decided at the close of bar t. It is
+        executed at the open of bar t+1. During bar t+1 the old position
+        (which was Position[t-1]) earns the overnight gap Close[t] -> Open[t+1],
+        and the new position (Position[t]) earns Open[t+1] -> Close[t+1].
+        Fees for the position change are charged at Open[t+1].
+
+        Indexing in the frame (A = active position):
+            A[0] = 0 (no signal can execute before the first bar)
+            A[t] = Position[t-1] for t >= 1
+            gain[t] = A[t] * (Close[t] - Open[t]) + A[t-1] * (Open[t] - Close[t-1])
+            input_pos[t] = A[t] - A[t-1]   (executed delta at Open[t])
+            fee_cost[t] = fee * Open[t] * |input_pos[t]|
+
+        Position[t] is the signal/target; `active_position` is the position
+        actually held during the bar after the open execution.
+
     Parameters:
         Datetime: Series thời gian của từng bar.
-        Position: Series vị thế tại từng bar (dương = Long, âm = Short, 0 = Flat).
+        Position: Series tín hiệu vị thế mục tiêu tại từng bar (dương = Long, âm = Short, 0 = Flat).
         Close: Series giá đóng cửa tại từng bar.
+        Open: Series giá mở cửa tại từng bar. Bắt buộc cho next-open execution.
         round_trip_fee: Phí giao dịch khứ hồi (round-trip fee rate, ví dụ 0.001 = 0.1% cho 2 chiều).
         initial_capital: Vốn gốc ban đầu. Mặc định = max(|Position|) * Close[0].
         periods_per_year: Số ngày chuẩn hóa 1 năm (365 cho crypto, 252 cho chứng khoán).
@@ -65,20 +83,41 @@ class BacktestInformation:
         Datetime: pd.Series,
         Position: pd.Series,
         Close: pd.Series,
-        round_trip_fee: float,
+        Open: Optional[pd.Series] = None,
+        round_trip_fee: Optional[float] = None,
         initial_capital: Optional[float] = None,
         periods_per_year: int = 365,
     ):
+        # Backward-compatible legacy positional call: (..., Close, round_trip_fee)
+        # is accepted only to fail loudly about the missing Open series.
+        if Open is not None and not isinstance(Open, (pd.Series, pd.Index, np.ndarray, list, tuple)):
+            if round_trip_fee is None:
+                round_trip_fee = Open
+                Open = None
+
+        if Open is None:
+            raise ValueError(
+                "Open prices are required: BacktestInformation uses causal "
+                "next-open execution (signal at close t fills at open t+1). "
+                "Pass Open=... aligned with Datetime/Position/Close."
+            )
+        if round_trip_fee is None:
+            raise TypeError("round_trip_fee is required.")
         if len(Datetime) == 0:
             raise ValueError("Input series cannot be empty.")
+
+        if len(Open) != len(Datetime):
+            raise ValueError("Open must have the same length as Datetime/Position/Close.")
 
         self.fee = float(round_trip_fee) / 2.0  # One-way fee rate
         self.periods_per_year = int(periods_per_year)
 
+        open_values = Open.astype(float).values if isinstance(Open, pd.Series) else np.asarray(Open, dtype=float)
         df = pd.DataFrame({
             'Datetime': pd.to_datetime(Datetime.values),
             'Position': Position.astype(float).values,
             'Close': Close.astype(float).values,
+            'Open': open_values,
         })
         df = df.sort_values('Datetime').reset_index(drop=True)
 
@@ -91,9 +130,17 @@ class BacktestInformation:
             base_units = max_pos if max_pos > 0 else 1.0
             self.initial_capital = base_units * float(df['Close'].iloc[0])
 
-        df['input_pos'] = df['Position'].diff().fillna(df['Position'].iloc[0])
-        df['gain'] = (df['Position'].shift(1).fillna(0.0) * df['Close'].diff()).fillna(0.0)
-        df['fee_cost'] = self.fee * df['Close'] * np.abs(df['input_pos'])
+        # Active position held from this bar's open through its close.
+        # Signal at close t-1 executes at open t, so A[t] = Position[t-1].
+        df['active_position'] = df['Position'].shift(1).fillna(0.0)
+        df['input_pos'] = df['active_position'].diff().fillna(df['active_position'].iloc[0])
+        prev_active = df['active_position'].shift(1).fillna(0.0)
+        gap = (df['Open'] - df['Close'].shift(1)).fillna(0.0)
+        df['gain'] = (
+            df['active_position'] * (df['Close'] - df['Open'])
+            + prev_active * gap
+        ).fillna(0.0)
+        df['fee_cost'] = self.fee * df['Open'] * np.abs(df['input_pos'])
         df['gain_after_fee'] = df['gain'] - df['fee_cost']
 
         df['total_gain'] = df['gain'].cumsum()
@@ -135,10 +182,11 @@ class BacktestInformation:
         max_pos_size = 0.0
 
         timestamps = self.df.index
-        positions = self.df['Position'].values
+        positions = self.df['active_position'].values
+        prices = self.df['Open'].values
         closes = self.df['Close'].values
 
-        for ts, target_pos, price in zip(timestamps, positions, closes):
+        for ts, target_pos, price in zip(timestamps, positions, prices):
             if np.isclose(target_pos, pos, rtol=0.0, atol=1e-12):
                 continue
 
@@ -673,15 +721,15 @@ class BacktestInformation:
         return float(np.round((eod_pos != 0).mean() * 100.0, 2))
 
     def Margin(self) -> float:
-        """PnL trước phí trên tổng giá trị giao dịch (bps)."""
-        turnover = float((self.df['Close'] * np.abs(self.df['input_pos'])).sum())
+        """PnL trước phí trên tổng giá trị giao dịch tại giá mở cửa thực thi (bps)."""
+        turnover = float((self.df['Open'] * np.abs(self.df['input_pos'])).sum())
         if turnover == 0:
             return 0.0
         return float((self.df['total_gain'].iloc[-1] / turnover) * 10000.0)
 
     def Margin_after_fee(self) -> float:
-        """PnL sau phí trên tổng giá trị giao dịch (bps)."""
-        turnover = float((self.df['Close'] * np.abs(self.df['input_pos'])).sum())
+        """PnL sau phí trên tổng giá trị giao dịch tại giá mở cửa thực thi (bps)."""
+        turnover = float((self.df['Open'] * np.abs(self.df['input_pos'])).sum())
         if turnover == 0:
             return 0.0
         return float((self.df['total_gain_after_fee'].iloc[-1] / turnover) * 10000.0)
